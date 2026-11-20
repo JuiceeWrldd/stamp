@@ -1,0 +1,23 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+.kotlin/
+
+# Instalables y llaves de firma
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Capturas para comparar (solo locales)
+capturas/
+
+# Carpeta vacía que quedó del archivo original
+/Stamp/

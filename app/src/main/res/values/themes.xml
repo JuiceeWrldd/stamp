@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tema base moderno (Material 3) que sigue el modo claro/oscuro del celular.
+         La interfaz se dibuja con Compose; esto define barras, fondo de ventana y diálogos del sistema. -->
+    <style name="Theme.Stamp" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/stamp_primary</item>
+        <item name="android:windowBackground">@color/stamp_fondo</item>
+    </style>
+
+    <!-- Pantalla de presentación (Android 12+ y anteriores con core-splashscreen) -->
+    <style name="Theme.Stamp.Starting" parent="Theme.SplashScreen.IconBackground">
+        <item name="windowSplashScreenBackground">@color/stamp_fondo</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
+        <item name="postSplashScreenTheme">@style/Theme.Stamp</item>
+    </style>
+</resources>
