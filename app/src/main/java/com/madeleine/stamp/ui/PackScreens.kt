@@ -2,6 +2,17 @@
 
 package com.madeleine.stamp.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItem
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material.icons.filled.EmojiEmotions
@@ -152,7 +163,7 @@ fun HomeScreen(vm: AppViewModel, onNewSticker: () -> Unit) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     p.stickers.take(5).forEach { s ->
                                         AsyncImage(
-                                            model = PackStore.stickerFile(ctx, p.id, s.fileName),
+                                            model = stickerRequest(ctx, PackStore.stickerFile(ctx, p.id, s.fileName), p.imageDataVersion),
                                             contentDescription = null,
                                             modifier = Modifier
                                                 .size(52.dp)
@@ -185,6 +196,24 @@ fun PackScreen(vm: AppViewModel, packId: String, onAddSticker: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<Sticker?>(null) }
     var viewing by remember { mutableStateOf<Sticker?>(null) }
+    var moving by remember { mutableStateOf<Sticker?>(null) }
+
+    // ----- Reordenar arrastrando -----
+    // Mantener presionado un sticker y arrastrarlo. El orden se guarda al soltar.
+    val gridState = rememberLazyGridState()
+    var order by remember(pack.stickers) { mutableStateOf(pack.stickers) }
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    var dragPos by remember { mutableStateOf(Offset.Zero) } // dedo, en coordenadas de la cuadrícula
+    var grab by remember { mutableStateOf(Offset.Zero) } // dónde se tomó el sticker, dentro de él
+    fun itemAt(p: Offset) = gridState.layoutInfo.visibleItemsInfo.firstOrNull {
+        p.x >= it.offset.x && p.x < it.offset.x + it.size.width && p.y >= it.offset.y && p.y < it.offset.y + it.size.height
+    }
+    fun finishDrag() {
+        if (dragKey != null && order.map { it.fileName } != pack.stickers.map { it.fileName }) {
+            vm.reorder(pack.id, order.map { it.fileName })
+        }
+        dragKey = null
+    }
 
     val waLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == Activity.RESULT_CANCELED) {
@@ -228,7 +257,7 @@ fun PackScreen(vm: AppViewModel, packId: String, onAddSticker: () -> Unit) {
                         }
                         Text(
                             if (missing > 0) "Te faltan $missing para poder agregarlo a WhatsApp (mínimo 3)."
-                            else "Toca un sticker para verlo en grande o elegirlo como ícono.",
+                            else "Toca un sticker para verlo en grande. Mantenlo presionado y arrástralo para cambiar el orden.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -251,21 +280,67 @@ fun PackScreen(vm: AppViewModel, packId: String, onAddSticker: () -> Unit) {
     ) { pad ->
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
-            modifier = Modifier.padding(pad).fillMaxSize(),
+            state = gridState,
+            modifier = Modifier
+                .padding(pad)
+                .fillMaxSize()
+                .pointerInput(pack.id) {
+                    detectTapGestures(onTap = { p ->
+                        itemAt(p)?.let { info -> order.firstOrNull { it.fileName == info.key }?.let { viewing = it } }
+                    })
+                }
+                .pointerInput(pack.id) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { p ->
+                            itemAt(p)?.let { info ->
+                                dragKey = info.key as String
+                                dragPos = p
+                                grab = p - Offset(info.offset.x.toFloat(), info.offset.y.toFloat())
+                            }
+                        },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            if (dragKey == null) return@detectDragGesturesAfterLongPress
+                            dragPos += amount
+                            val target = itemAt(dragPos)
+                            if (target != null && target.key != dragKey) {
+                                val from = order.indexOfFirst { it.fileName == dragKey }
+                                val to = order.indexOfFirst { it.fileName == target.key }
+                                if (from >= 0 && to >= 0) order = order.toMutableList().apply { add(to, removeAt(from)) }
+                            }
+                        },
+                        onDragEnd = { finishDrag() },
+                        onDragCancel = { finishDrag() },
+                    )
+                },
             contentPadding = PaddingValues(12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(pack.stickers, key = { it.fileName }) { s ->
+            items(order, key = { it.fileName }) { s ->
+                val dragging = s.fileName == dragKey
                 Box(
                     Modifier
+                        .then(if (dragging) Modifier.zIndex(1f) else Modifier.animateItem())
+                        .graphicsLayer {
+                            if (dragging) {
+                                // Sigue al dedo desde donde está ahora el sticker en la cuadrícula
+                                val info = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == s.fileName }
+                                if (info != null) {
+                                    translationX = dragPos.x - grab.x - info.offset.x
+                                    translationY = dragPos.y - grab.y - info.offset.y
+                                }
+                                scaleX = 1.08f
+                                scaleY = 1.08f
+                                shadowElevation = 12f
+                            }
+                        }
                         .aspectRatio(1f)
                         .clip(MaterialTheme.shapes.large)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .combinedClickable(onClick = { viewing = s }, onLongClick = { toDelete = s }),
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
                     AsyncImage(
-                        model = PackStore.stickerFile(ctx, pack.id, s.fileName),
+                        model = stickerRequest(ctx, PackStore.stickerFile(ctx, pack.id, s.fileName), pack.imageDataVersion),
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize().padding(6.dp),
                     )
@@ -285,7 +360,7 @@ fun PackScreen(vm: AppViewModel, packId: String, onAddSticker: () -> Unit) {
             DialogSurface {
                 Column(Modifier.padding(20.dp)) {
                     AsyncImage(
-                        model = file,
+                        model = stickerRequest(ctx, file, pack.imageDataVersion),
                         contentDescription = "Sticker en grande",
                         modifier = Modifier
                             .fillMaxWidth()
@@ -298,7 +373,17 @@ fun PackScreen(vm: AppViewModel, packId: String, onAddSticker: () -> Unit) {
                         "${s.emojis.joinToString(" ")}   ·   ${(file.length() + 1023) / 1024} KB",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = { viewing = null; vm.editSticker(pack.id, s.fileName) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Editar") }
+                        FilledTonalButton(
+                            onClick = { viewing = null; moving = s },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Mover a…") }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick = { vm.setPackIcon(pack.id, s.fileName); viewing = null }) { Text("Usar como ícono") }
                         TextButton(onClick = { toDelete = s; viewing = null }) { Text("Borrar") }
@@ -308,6 +393,38 @@ fun PackScreen(vm: AppViewModel, packId: String, onAddSticker: () -> Unit) {
                 }
             }
         }
+    }
+
+    moving?.let { s ->
+        // Solo paquetes del mismo tipo (fijo o animado) que tengan espacio
+        val targets = vm.packs.filter { it.id != pack.id && it.animated == pack.animated && it.stickers.size < PackStore.MAX_STICKERS }
+        AlertDialog(
+            onDismissRequest = { moving = null },
+            title = { Text("Mover a…") },
+            text = {
+                if (targets.isEmpty()) {
+                    Text(
+                        "No hay otro paquete ${if (pack.animated) "animado" else "fijo"} con espacio. " +
+                            "WhatsApp no deja mezclar stickers animados y fijos en un mismo paquete."
+                    )
+                } else {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        targets.forEach { t ->
+                            ListItem(
+                                headlineContent = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                supportingContent = { Text("${t.stickers.size}/${PackStore.MAX_STICKERS}") },
+                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { moving = null; vm.moveSticker(pack.id, s.fileName, t.id) },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { moving = null }) { Text("Cancelar") } },
+        )
     }
 
     toDelete?.let { s ->
@@ -344,6 +461,16 @@ fun PackScreen(vm: AppViewModel, packId: String, onAddSticker: () -> Unit) {
         )
     }
 }
+
+/**
+ * Imagen de un sticker que se recarga cuando cambia la versión del paquete (un sticker editado
+ * conserva su nombre de archivo, así que sin esto se vería la imagen vieja).
+ */
+@Composable
+private fun stickerRequest(ctx: Context, file: java.io.File, version: Int): ImageRequest =
+    remember(file.path, version) {
+        ImageRequest.Builder(ctx).data(file).memoryCacheKey("${file.path}@$version").build()
+    }
 
 private fun isInstalled(ctx: Context, pkg: String): Boolean = try {
     ctx.packageManager.getPackageInfo(pkg, 0)

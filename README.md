@@ -8,7 +8,7 @@ App Android personal para crear stickers de WhatsApp desde el celular. No usa se
 - Vista previa animada y vista previa final ya comprimida, con su peso en KB, antes de guardar.
 - Búsqueda de GIF en Giphy (con tu propia clave de API).
 - «Compartir → Stamp» desde otras apps, con guardado rápido.
-- Paquetes de 3 a 30 stickers, ícono elegible, vista en grande y copia de seguridad en .zip.
+- Paquetes de 3 a 30 stickers: editar un sticker ya guardado, moverlo a otro paquete, reordenar arrastrando, ícono elegible y copia de seguridad en .zip.
 - Cumple las reglas de WhatsApp: 512×512 WebP, fijos ≤ 100 KB, animados ≤ 500 KB y ≤ 10 s.
 - Material 3 con modo claro y oscuro.
 

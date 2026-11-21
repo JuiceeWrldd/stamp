@@ -75,7 +75,8 @@ object PackStore {
             pack
         }
 
-    fun addSticker(context: Context, packId: String, webp: ByteArray, preview: Bitmap, emojis: List<String>) =
+    /** Agrega un sticker al final del paquete y devuelve el nombre de su archivo. */
+    fun addSticker(context: Context, packId: String, webp: ByteArray, preview: Bitmap, emojis: List<String>): String =
         synchronized(lock) {
             val pack = read(File(packDir(context, packId), "pack.json"))
                 ?: throw IllegalStateException("No encontré el paquete")
@@ -86,11 +87,68 @@ object PackStore {
             val tray = File(dir, TRAY)
             if (!tray.exists() || pack.stickers.isEmpty()) writeTray(preview, tray)
             write(context, pack.copy(stickers = pack.stickers + Sticker(name, emojis), imageDataVersion = pack.imageDataVersion + 1))
+            name
         }
+
+    /** Reemplaza el contenido de un sticker editado, en el mismo lugar del paquete. */
+    fun replaceSticker(context: Context, packId: String, fileName: String, webp: ByteArray, emojis: List<String>) =
+        synchronized(lock) {
+            val pack = read(File(packDir(context, packId), "pack.json"))
+                ?: throw IllegalStateException("No encontré el paquete")
+            if (pack.stickers.none { it.fileName == fileName }) throw IllegalStateException("Ese sticker ya no está en el paquete")
+            val dir = packDir(context, packId)
+            val tmp = File(dir, "$fileName.tmp")
+            tmp.writeBytes(webp)
+            if (!tmp.renameTo(File(dir, fileName))) {
+                File(dir, fileName).writeBytes(webp)
+                tmp.delete()
+            }
+            val stickers = pack.stickers.map { if (it.fileName == fileName) it.copy(emojis = emojis) else it }
+            write(context, pack.copy(stickers = stickers, imageDataVersion = pack.imageDataVersion + 1))
+        }
+
+    /**
+     * Mueve un sticker (y su original) de un paquete a otro del mismo tipo que tenga espacio.
+     * Sube image_data_version en los dos. Devuelve cuántos stickers le quedan al paquete de origen.
+     */
+    fun moveSticker(context: Context, fromId: String, fileName: String, toId: String): Int = synchronized(lock) {
+        val from = read(File(packDir(context, fromId), "pack.json")) ?: throw IllegalStateException("No encontré el paquete")
+        val to = read(File(packDir(context, toId), "pack.json")) ?: throw IllegalStateException("No encontré el paquete de destino")
+        val sticker = from.stickers.firstOrNull { it.fileName == fileName } ?: throw IllegalStateException("Ese sticker ya no está en el paquete")
+        if (fromId == toId) throw IllegalStateException("El sticker ya está en ese paquete")
+        if (from.animated != to.animated) throw IllegalStateException("WhatsApp no deja mezclar stickers animados y fijos en un mismo paquete")
+        if (to.stickers.size >= MAX_STICKERS) throw IllegalStateException("El paquete «${to.name}» ya tiene 30 stickers")
+        val toDir = packDir(context, toId)
+        val newName = if (File(toDir, fileName).exists()) uniqueName(toDir, "s_", ".webp") else fileName
+        val src = File(packDir(context, fromId), fileName)
+        val dst = File(toDir, newName)
+        if (!src.renameTo(dst)) {
+            src.copyTo(dst, overwrite = true)
+            src.delete()
+        }
+        Originals.move(context, fromId, fileName, toId, newName)
+        if (to.stickers.isEmpty() || !File(toDir, TRAY).isFile) writeTray(firstFrame(dst), File(toDir, TRAY))
+        write(context, to.copy(stickers = to.stickers + sticker.copy(fileName = newName), imageDataVersion = to.imageDataVersion + 1))
+        val left = from.stickers.filterNot { it.fileName == fileName }
+        write(context, from.copy(stickers = left, imageDataVersion = from.imageDataVersion + 1))
+        left.size
+    }
+
+    /** Guarda un orden nuevo de los stickers (los mismos, en otro orden) y sube image_data_version. */
+    fun reorder(context: Context, packId: String, order: List<String>) = synchronized(lock) {
+        val pack = read(File(packDir(context, packId), "pack.json")) ?: throw IllegalStateException("No encontré el paquete")
+        val byName = pack.stickers.associateBy { it.fileName }
+        if (order.size != pack.stickers.size || order.toSet() != byName.keys) {
+            throw IllegalStateException("El orden no corresponde a los stickers del paquete")
+        }
+        if (order == pack.stickers.map { it.fileName }) return@synchronized
+        write(context, pack.copy(stickers = order.map { byName.getValue(it) }, imageDataVersion = pack.imageDataVersion + 1))
+    }
 
     fun deleteSticker(context: Context, packId: String, fileName: String) = synchronized(lock) {
         val pack = read(File(packDir(context, packId), "pack.json")) ?: return@synchronized
         File(packDir(context, packId), fileName).delete()
+        Originals.delete(context, packId, fileName)
         write(context, pack.copy(stickers = pack.stickers.filterNot { it.fileName == fileName }, imageDataVersion = pack.imageDataVersion + 1))
     }
 
@@ -101,6 +159,7 @@ object PackStore {
 
     fun deletePack(context: Context, packId: String) = synchronized(lock) {
         packDir(context, packId).deleteRecursively()
+        Originals.deletePack(context, packId)
     }
 
     /** Usa el sticker [fileName] (su primer cuadro, si es animado) como ícono del paquete. */
@@ -120,9 +179,13 @@ object PackStore {
     private val SAFE_ID = Regex("[A-Za-z0-9_]{1,64}")
     private val SAFE_STICKER = Regex("s_[0-9]{1,20}\\.webp")
     private const val MAX_FILE_BYTES = 2_000_000L
+    private const val MAX_ORIGINAL_BYTES = 40_000_000L // los originales animados pueden pesar varios MB
     private const val MAX_BACKUP_BYTES = 300_000_000L
 
-    /** Escribe todos los paquetes en un ZIP (packs/<id>/archivos). Devuelve cuántos paquetes guardó. */
+    /**
+     * Escribe todos los paquetes en un ZIP (packs/<id>/archivos) junto con los originales para
+     * volver a editarlos (originals/<id>/<sticker>/archivos). Devuelve cuántos paquetes guardó.
+     */
     fun exportZip(context: Context, out: OutputStream): Int = synchronized(lock) {
         val packs = loadAll(context)
         ZipOutputStream(out).use { zip ->
@@ -134,6 +197,14 @@ object PackStore {
                     zip.putNextEntry(ZipEntry("packs/${p.id}/$name"))
                     f.inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()
+                }
+                for (s in p.stickers) {
+                    val od = Originals.dir(context, p.id, s.fileName)
+                    for (f in od.listFiles().orEmpty().filter { it.isFile && it.name in Originals.FILES }) {
+                        zip.putNextEntry(ZipEntry("${Originals.ROOT}/${p.id}/${s.fileName}/${f.name}"))
+                        f.inputStream().use { it.copyTo(zip) }
+                        zip.closeEntry()
+                    }
                 }
             }
         }
@@ -148,16 +219,29 @@ object PackStore {
      */
     fun importZip(context: Context, input: InputStream): ImportResult = synchronized(lock) {
         val tmp = File(context.cacheDir, "import_" + System.nanoTime()).apply { mkdirs() }
+        val tmpOriginals = File(tmp, ".originals")
         try {
             var total = 0L
             ZipInputStream(input).use { zip ->
                 while (true) {
                     val e = zip.nextEntry ?: break
                     val parts = e.name.split('/')
-                    if (e.isDirectory || parts.size != 3 || parts[0] != "packs") continue
-                    val (_, id, name) = parts
-                    if (!SAFE_ID.matches(id) || !(name == "pack.json" || name == TRAY || SAFE_STICKER.matches(name))) continue
-                    val f = File(File(tmp, id).apply { mkdirs() }, name)
+                    if (e.isDirectory) continue
+                    val f: File
+                    val limit: Long
+                    if (parts.size == 3 && parts[0] == "packs") {
+                        val (_, id, name) = parts
+                        if (!SAFE_ID.matches(id) || !(name == "pack.json" || name == TRAY || SAFE_STICKER.matches(name))) continue
+                        f = File(File(tmp, id).apply { mkdirs() }, name)
+                        limit = MAX_FILE_BYTES
+                    } else if (parts.size == 4 && parts[0] == Originals.ROOT) {
+                        val (_, id, sticker, name) = parts
+                        if (!SAFE_ID.matches(id) || !SAFE_STICKER.matches(sticker) || name !in Originals.FILES) continue
+                        f = File(File(tmpOriginals, "$id/$sticker").apply { mkdirs() }, name)
+                        limit = MAX_ORIGINAL_BYTES
+                    } else {
+                        continue
+                    }
                     f.outputStream().use { o ->
                         val buf = ByteArray(16 * 1024)
                         var size = 0L
@@ -166,7 +250,7 @@ object PackStore {
                             if (n < 0) break
                             size += n
                             total += n
-                            if (size > MAX_FILE_BYTES || total > MAX_BACKUP_BYTES) throw IOException("La copia de seguridad no es válida")
+                            if (size > limit || total > MAX_BACKUP_BYTES) throw IOException("La copia de seguridad no es válida")
                             o.write(buf, 0, n)
                         }
                     }
@@ -192,6 +276,14 @@ object PackStore {
                 val restoredPack = pack.copy(stickers = stickers, trayFile = TRAY, imageDataVersion = pack.imageDataVersion + 1)
                 if (!File(target, TRAY).isFile) writeTray(firstFrame(File(target, stickers[0].fileName)), File(target, TRAY))
                 write(context, restoredPack)
+                // Originales para volver a editar (solo de los stickers restaurados)
+                for (s in stickers) {
+                    val od = File(tmpOriginals, "${pack.id}/${s.fileName}")
+                    if (File(od, "meta.json").isFile) {
+                        val target2 = Originals.dir(context, pack.id, s.fileName).apply { parentFile?.mkdirs() }
+                        if (!od.renameTo(target2)) od.copyRecursively(target2, overwrite = true)
+                    }
+                }
                 restored++
             }
             ImportResult(restored, skipped)

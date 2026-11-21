@@ -2,6 +2,15 @@
 
 package com.madeleine.stamp.ui
 
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.material3.FilledTonalButton
 import android.net.Uri
 import androidx.compose.ui.text.style.TextAlign
@@ -116,8 +125,25 @@ fun EditorScreen(vm: AppViewModel) {
         LaunchedEffect(Unit) { vm.back() }
         return
     }
-    var params by remember { mutableStateOf(EditParams()) }
+    // Al editar un sticker guardado, abre con sus ajustes
+    var params by remember { mutableStateOf(vm.initialParams) }
     var showSave by remember { mutableStateOf(false) }
+    val editing = vm.editing
+
+    // ----- Zoom y posición con los dedos -----
+    // Mientras los dedos se mueven solo se transforma la imagen ya dibujada (graphicsLayer, sin
+    // volver a dibujar el sticker). Al soltar se aplican los ajustes y se redibuja en segundo plano.
+    var gestureZoom by remember { mutableFloatStateOf(1f) }
+    var gesturePan by remember { mutableStateOf(Offset.Zero) } // en píxeles de pantalla
+    var boxPx by remember { mutableIntStateOf(1) }
+    fun withGesture(p: EditParams): EditParams {
+        val k = StickerRenderer.SIZE.toFloat() / boxPx
+        return p.copy(
+            scale = (p.scale * gestureZoom).coerceIn(0.2f, 8f),
+            offsetX = p.offsetX + gesturePan.x * k,
+            offsetY = p.offsetY + gesturePan.y * k,
+        )
+    }
 
     // Guardado rápido: si llegó desde "Compartir", abre directo el diálogo de guardar
     LaunchedEffect(Unit) {
@@ -171,7 +197,7 @@ fun EditorScreen(vm: AppViewModel) {
                 Button(
                     onClick = { showSave = true },
                     modifier = Modifier.navigationBarsPadding().padding(16.dp).fillMaxWidth(),
-                ) { Text("Guardar sticker") }
+                ) { Text(if (editing != null) "Guardar cambios" else "Guardar sticker") }
             }
         },
     ) { pad ->
@@ -189,18 +215,51 @@ fun EditorScreen(vm: AppViewModel) {
                     .aspectRatio(1f)
                     .clip(MaterialTheme.shapes.extraLarge)
                     .checkerboard()
+                    .onSizeChanged { boxPx = it.width.coerceAtLeast(1) }
                     .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val k = StickerRenderer.SIZE.toFloat() / size.width
-                            params = params.copy(
-                                scale = (params.scale * zoom).coerceIn(0.2f, 8f),
-                                offsetX = params.offsetX + pan.x * k,
-                                offsetY = params.offsetY + pan.y * k,
-                            )
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val zoom = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                if (zoom != 1f || pan != Offset.Zero) {
+                                    gestureZoom *= zoom
+                                    gesturePan += pan
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            } while (event.changes.any { it.pressed })
+                            // Al soltar: se aplica al sticker (se redibuja en segundo plano)
+                            if (gestureZoom != 1f || gesturePan != Offset.Zero) {
+                                params = withGesture(params)
+                                gestureZoom = 1f
+                                gesturePan = Offset.Zero
+                            }
                         }
                     },
             ) {
-                preview?.let { Image(it, contentDescription = "Vista previa", modifier = Modifier.fillMaxSize()) }
+                preview?.let { r ->
+                    Image(
+                        r.image,
+                        contentDescription = "Vista previa",
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            // De lo que está dibujado (r.params) a lo que se quiere ver (ajustes + gesto)
+                            val target = withGesture(params)
+                            val drawn = r.params
+                            val z = target.scale / drawn.scale
+                            val half = StickerRenderer.SIZE / 2f
+                            val px = size.width / StickerRenderer.SIZE
+                            scaleX = z
+                            scaleY = z
+                            transformOrigin = TransformOrigin(
+                                (half + drawn.offsetX) / StickerRenderer.SIZE,
+                                (half + drawn.offsetY) / StickerRenderer.SIZE,
+                            )
+                            translationX = (target.offsetX - drawn.offsetX) * px
+                            translationY = (target.offsetY - drawn.offsetY) * px
+                        },
+                    )
+                }
             }
             Text(
                 "Arrastra para mover y pellizca con dos dedos para hacer zoom." +
@@ -275,11 +334,12 @@ fun EditorScreen(vm: AppViewModel) {
             vm = vm,
             animated = src is EditorSource.Animated,
             params = params,
-            livePreview = preview,
+            livePreview = preview?.image,
+            editing = editing,
             onDismiss = { showSave = false },
             onSave = { encoded, packId, newName, emojis ->
                 showSave = false
-                vm.saveEncoded(encoded, packId, newName, emojis)
+                vm.saveEncoded(encoded, params, packId, newName, emojis)
             },
         )
     }
@@ -291,6 +351,7 @@ private fun SaveDialog(
     animated: Boolean,
     params: EditParams,
     livePreview: ImageBitmap?,
+    editing: AppViewModel.EditTarget?,
     onDismiss: () -> Unit,
     onSave: (encoded: AppViewModel.Encoded, packId: String?, newName: String, emojis: String) -> Unit,
 ) {
@@ -316,7 +377,7 @@ private fun SaveDialog(
         ?: options.firstOrNull()?.id
     var selected by remember { mutableStateOf(initial) } // null = paquete nuevo
     var newName by remember { mutableStateOf("") }
-    var emojis by remember { mutableStateOf(Prefs.lastEmojis(ctx)) }
+    var emojis by remember { mutableStateOf(editing?.emojis?.joinToString("") ?: Prefs.lastEmojis(ctx)) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -333,33 +394,38 @@ private fun SaveDialog(
                     singleLine = true,
                 )
                 Spacer(Modifier.height(12.dp))
-                Text(
-                    if (animated) "Paquete de stickers animados" else "Paquete de stickers fijos",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                options.forEach { p ->
+                if (editing != null) {
+                    val packName = vm.pack(editing.packId)?.name ?: ""
+                    Text("Se guarda en el mismo lugar del paquete «$packName».", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Text(
+                        if (animated) "Paquete de stickers animados" else "Paquete de stickers fijos",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    options.forEach { p ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { selected = p.id },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = selected == p.id, onClick = { selected = p.id })
+                            Text("${p.name} (${p.stickers.size}/${PackStore.MAX_STICKERS})")
+                        }
+                    }
                     Row(
-                        Modifier.fillMaxWidth().clickable { selected = p.id },
+                        Modifier.fillMaxWidth().clickable { selected = null },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = selected == p.id, onClick = { selected = p.id })
-                        Text("${p.name} (${p.stickers.size}/${PackStore.MAX_STICKERS})")
+                        RadioButton(selected = selected == null, onClick = { selected = null })
+                        Text("Paquete nuevo")
                     }
-                }
-                Row(
-                    Modifier.fillMaxWidth().clickable { selected = null },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = selected == null, onClick = { selected = null })
-                    Text("Paquete nuevo")
-                }
-                if (selected == null) {
-                    OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it.take(60) },
-                        label = { Text("Nombre del paquete") },
-                        singleLine = true,
-                    )
+                    if (selected == null) {
+                        OutlinedTextField(
+                            value = newName,
+                            onValueChange = { newName = it.take(60) },
+                            label = { Text("Nombre del paquete") },
+                            singleLine = true,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -371,19 +437,22 @@ private fun SaveDialog(
         confirmButton = {
             TextButton(
                 onClick = { encoded?.let { onSave(it, selected, newName, emojis) } },
-                enabled = encoded != null && (selected != null || newName.isNotBlank()),
+                enabled = encoded != null && (editing != null || selected != null || newName.isNotBlank()),
             ) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 
+/** Un cuadro de la vista previa ya dibujado y los ajustes con los que se dibujó. */
+private class Rendered(val image: ImageBitmap, val params: EditParams)
+
 /**
  * Vista previa del editor. Los cuadros se dibujan en segundo plano sobre dos bitmaps que se
  * alternan, así la animación sigue fluida aunque dibujar un cuadro (borde, texto) sea lento.
  */
 @Composable
-private fun rememberStickerPreview(src: EditorSource, params: EditParams): ImageBitmap? {
+private fun rememberStickerPreview(src: EditorSource, params: EditParams): Rendered? {
     val frames = when (src) {
         is EditorSource.Still -> listOf(src.bitmap)
         is EditorSource.Animated -> src.frames
@@ -393,7 +462,7 @@ private fun rememberStickerPreview(src: EditorSource, params: EditParams): Image
         Array(2) { Bitmap.createBitmap(StickerRenderer.SIZE, StickerRenderer.SIZE, Bitmap.Config.ARGB_8888) }
     }
     val lock = remember(src) { Mutex() }
-    var shown by remember(src) { mutableStateOf<ImageBitmap?>(null) }
+    var shown by remember(src) { mutableStateOf<Rendered?>(null) }
     var index by remember(src) { mutableIntStateOf(0) }
     var next by remember(src) { mutableIntStateOf(0) } // bitmap libre (el otro está en pantalla)
     LaunchedEffect(src, params) {
@@ -402,7 +471,7 @@ private fun rememberStickerPreview(src: EditorSource, params: EditParams): Image
             val i = index % frames.size
             val target = buffers[next]
             withContext(Dispatchers.Default) { lock.withLock { StickerRenderer.render(frames[i], params, target) } }
-            shown = target.asImageBitmap()
+            shown = Rendered(target.asImageBitmap(), params)
             next = 1 - next
             if (frames.size == 1) break
             delay(max(0L, frameMs - (SystemClock.uptimeMillis() - start)))

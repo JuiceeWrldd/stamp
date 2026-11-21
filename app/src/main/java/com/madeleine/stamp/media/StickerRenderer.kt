@@ -28,6 +28,12 @@ object StickerRenderer {
     const val SIZE = 512
     private const val MARGIN = 16f // margen recomendado por WhatsApp
 
+    /**
+     * Escala con la que un sticker ya terminado (512×512) se vuelve a dibujar idéntico:
+     * compensa el margen que se le resta al ajustar la imagen.
+     */
+    const val FINISHED_SCALE = SIZE / (SIZE - 2 * MARGIN)
+
     private val alphaCache = WeakHashMap<Bitmap, Bitmap>()
 
     private fun alphaOf(src: Bitmap): Bitmap = synchronized(alphaCache) {

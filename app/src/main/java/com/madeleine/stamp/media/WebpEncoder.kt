@@ -96,13 +96,24 @@ object WebpEncoder {
         return list
     }
 
-    private fun mux(frames: List<ByteArray>, durationMs: Int): ByteArray {
+    /**
+     * Guarda cuadros de cualquier tamaño (todos iguales) como WebP animado, sin límite de peso.
+     * Se usa para conservar el original de un sticker animado y poder volver a editarlo.
+     */
+    fun encodeFrames(frames: List<Bitmap>, frameMs: Int, quality: Int = 80): ByteArray {
+        require(frames.isNotEmpty())
+        val w = frames[0].width
+        val h = frames[0].height
+        return mux(frames.map { compress(it, quality) }, maxOf(8, frameMs), w, h)
+    }
+
+    private fun mux(frames: List<ByteArray>, durationMs: Int, width: Int = SIZE, height: Int = SIZE): ByteArray {
         val body = ByteArrayOutputStream()
 
         val vp8x = ByteArray(10)
         vp8x[0] = 0x12 // alfa + animación
-        write24(vp8x, 4, SIZE - 1)
-        write24(vp8x, 7, SIZE - 1)
+        write24(vp8x, 4, width - 1)
+        write24(vp8x, 7, height - 1)
         writeChunk(body, "VP8X", vp8x)
 
         writeChunk(body, "ANIM", ByteArray(6)) // fondo transparente, repetir infinito
@@ -114,8 +125,8 @@ object WebpEncoder {
             }
             val header = ByteArray(16)
             // x = 0, y = 0
-            write24(header, 6, SIZE - 1)
-            write24(header, 9, SIZE - 1)
+            write24(header, 6, width - 1)
+            write24(header, 9, height - 1)
             write24(header, 12, durationMs)
             header[15] = 0x02 // no mezclar con el cuadro anterior
             writeChunk(body, "ANMF", header + payload.toByteArray())

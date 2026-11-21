@@ -15,6 +15,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +56,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Stamp ya estaba abierta (launchMode="singleTask"): lo compartido llega a esta misma ventana
+     * en vez de abrir otra copia de la app.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShare(intent)
+    }
+
     /** Cuando compartes una foto/video/GIF hacia Stamp desde otra app. */
     private fun handleShare(intent: Intent?) {
         when (val shared = ShareIntent.parse(intent)) {
@@ -77,16 +88,20 @@ fun App(vm: AppViewModel) {
 
     BackHandler(enabled = vm.stack.size > 1) { vm.back() }
 
-    when (val s = vm.screen) {
-        Screen.Home -> HomeScreen(vm, onNewSticker = {
-            vm.targetPackId = null
-            chooser = true
-        })
-        is Screen.Pack -> PackScreen(vm, s.id, onAddSticker = { chooser = true })
-        Screen.Search -> SearchScreen(vm)
-        is Screen.VideoTrim -> VideoTrimScreen(vm, s.uri, s.durationMs)
-        Screen.Editor -> EditorScreen(vm)
-        Screen.Settings -> SettingsScreen(vm)
+    // Cada pantalla de la pila tiene su propio estado: si llega algo nuevo (por ejemplo, otro
+    // "Compartir"), el editor empieza limpio y no hereda los ajustes del sticker anterior.
+    key(vm.stack.size, vm.screen) {
+        when (val s = vm.screen) {
+            Screen.Home -> HomeScreen(vm, onNewSticker = {
+                vm.targetPackId = null
+                chooser = true
+            })
+            is Screen.Pack -> PackScreen(vm, s.id, onAddSticker = { chooser = true })
+            Screen.Search -> SearchScreen(vm)
+            is Screen.VideoTrim -> VideoTrimScreen(vm, s.uri, s.durationMs)
+            Screen.Editor -> EditorScreen(vm)
+            Screen.Settings -> SettingsScreen(vm)
+        }
     }
 
     if (chooser) {

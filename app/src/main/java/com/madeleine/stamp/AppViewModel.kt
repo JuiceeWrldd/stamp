@@ -1,5 +1,6 @@
 package com.madeleine.stamp
 
+import com.madeleine.stamp.data.Originals
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
@@ -56,6 +57,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Paquete desde el que se empezó a crear (para preseleccionarlo al guardar). */
     var targetPackId: String? = null
 
+    /** Sticker ya guardado que se está editando (null = sticker nuevo). */
+    data class EditTarget(val packId: String, val fileName: String, val emojis: List<String>)
+
+    var editing by mutableStateOf<EditTarget?>(null)
+        private set
+
+    /** Ajustes con los que abre el editor (los del sticker guardado, al editarlo). */
+    var initialParams = EditParams()
+        private set
+
     /** Llegó algo con "Compartir": el editor abre directo el diálogo de guardar. */
     var quickSave by mutableStateOf(false)
 
@@ -107,11 +118,62 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         source = s
         originalStill = null
         canUndoBackground = false
+        editing = null
+        initialParams = EditParams()
+    }
+
+    /** Abre en el editor un sticker ya guardado, con sus ajustes (o desde el sticker terminado). */
+    fun editSticker(packId: String, fileName: String) = runBusy("Abriendo…") {
+        val pack = PackStore.get(ctx, packId) ?: error("No encontré el paquete")
+        val sticker = pack.stickers.firstOrNull { it.fileName == fileName } ?: error("Ese sticker ya no está en el paquete")
+        val editable = withContext(Dispatchers.Default) {
+            Originals.load(ctx, packId, fileName)
+                ?: Originals.fromFinished(PackStore.stickerFile(ctx, packId, fileName), pack.animated)
+        }
+        if ((editable.source is EditorSource.Animated) != pack.animated) error("No pude abrir el original de ese sticker")
+        replaceSource(editable.source)
+        editable.withBackground?.let {
+            originalStill = it
+            canUndoBackground = true
+        }
+        initialParams = editable.params
+        editing = EditTarget(packId, fileName, sticker.emojis)
+        quickSave = false
+        go(Screen.Editor)
+    }
+
+    fun moveSticker(fromId: String, fileName: String, toId: String) {
+        try {
+            val from = pack(fromId)
+            val to = pack(toId)
+            val left = PackStore.moveSticker(ctx, fromId, fileName, toId)
+            refresh()
+            toast(
+                if (left < PackStore.MIN_STICKERS) {
+                    "Movido. A «${from?.name}» le quedan $left (WhatsApp pide mínimo 3)."
+                } else {
+                    "Movido a «${to?.name}»"
+                }
+            )
+        } catch (e: Exception) {
+            toast(e.message ?: "No se pudo mover el sticker")
+        }
+    }
+
+    fun reorder(packId: String, order: List<String>) {
+        try {
+            PackStore.reorder(ctx, packId, order)
+        } catch (e: Exception) {
+            toast(e.message ?: "No se pudo cambiar el orden")
+        }
+        refresh()
     }
 
     /** @param quick true cuando llega desde "Compartir": se abre directo el guardado rápido. */
     fun openUri(uri: Uri, quick: Boolean = false) = runBusy("Abriendo…") {
         quickSave = quick
+        // Lo compartido reemplaza lo que hubiera abierto: se empieza desde el inicio
+        if (quick) stack = listOf(Screen.Home)
         // Se decide por el contenido real: desde Tenor o el navegador llegan "GIF" que en
         // realidad son WebP animados o videos MP4, a veces con un tipo que no corresponde.
         when (withContext(Dispatchers.IO) { MediaLoader.kindOf(ctx, uri) }) {
@@ -208,22 +270,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Guarda en un paquete el sticker ya comprimido por [encode]. */
-    fun saveEncoded(encoded: Encoded, packId: String?, newPackName: String, emojiText: String) =
+    /**
+     * Guarda el sticker ya comprimido: en un paquete (nuevo sticker) o en su mismo lugar (si se
+     * estaba editando uno guardado). También guarda el original y los [params] para editarlo después.
+     */
+    fun saveEncoded(encoded: Encoded, params: EditParams, packId: String?, newPackName: String, emojiText: String) =
         runBusy("Guardando…") {
             val emojis = Emojis.split(emojiText)
             quickSave = false
+            val src = source
+            val withBackground = if (canUndoBackground) originalStill else null
+            val target = editing
             val pid = withContext(Dispatchers.IO) {
-                val id = packId ?: PackStore.createPack(
-                    ctx, newPackName.ifBlank { "Mis stickers" }, Prefs.publisher(ctx), encoded.animated
-                ).id
-                PackStore.addSticker(ctx, id, encoded.bytes, encoded.preview, emojis)
+                val id: String
+                val fileName: String
+                if (target != null) {
+                    id = target.packId
+                    fileName = target.fileName
+                    PackStore.replaceSticker(ctx, id, fileName, encoded.bytes, emojis)
+                } else {
+                    id = packId ?: PackStore.createPack(
+                        ctx, newPackName.ifBlank { "Mis stickers" }, Prefs.publisher(ctx), encoded.animated
+                    ).id
+                    fileName = PackStore.addSticker(ctx, id, encoded.bytes, encoded.preview, emojis)
+                }
                 Prefs.rememberSave(ctx, id, emojis.joinToString(""))
+                // El original es un extra: si no se puede guardar, el sticker igual queda guardado
+                if (src != null) {
+                    try {
+                        Originals.save(ctx, id, fileName, src, withBackground, params)
+                    } catch (e: Throwable) {
+                        Originals.delete(ctx, id, fileName)
+                    }
+                }
                 id
             }
             refresh()
             replaceSource(null)
             stack = listOf(Screen.Home, Screen.Pack(pid))
-            toast("Sticker guardado (${(encoded.bytes.size + 1023) / 1024} KB)")
+            toast(
+                if (target != null) "Sticker actualizado (${(encoded.bytes.size + 1023) / 1024} KB)"
+                else "Sticker guardado (${(encoded.bytes.size + 1023) / 1024} KB)"
+            )
         }
 
     fun deleteSticker(packId: String, fileName: String) {
