@@ -43,3 +43,7 @@ En Windows usa `gradlew.bat`. Para buscar GIF necesitas una clave gratuita de [G
 **JuiceeWrldd** · [github.com/JuiceeWrldd](https://github.com/JuiceeWrldd)
 
 Diseñado y desarrollado con la ayuda de [Claude](https://claude.ai) como asistente de programación.
+
+## Licencia
+
+[MIT](LICENSE): puedes usar, copiar y modificar el código libremente, siempre que conserves el aviso de autoría.
