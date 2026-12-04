@@ -1,9 +1,9 @@
 # Stamp: creador de stickers para WhatsApp
 
-App personal para Android (11 o superior). No usa servidores propios: todo se procesa en el celular.
+App para Android (11 o superior). No usa servidores propios: todo se procesa en el celular.
 
 ## Cómo instalarla en tu celular
-1. Descomprime esta carpeta y ábrela en Android Studio (File → Open → carpeta "Stamp").
+1. Clona el repositorio y ábrelo en Android Studio (File → Open → carpeta "Stamp").
 2. Espera a que termine "Gradle Sync" (la primera vez descarga librerías y puede tardar unos minutos).
    Si Android Studio ofrece actualizar el plugin de Gradle (AGP), puedes aceptar.
 3. En el celular: Ajustes → Acerca del teléfono → toca 7 veces "Número de compilación".

@@ -1,6 +1,6 @@
 # Stamp: guía para Claude Code
 
-App Android personal de Madeleine para crear stickers de WhatsApp. Es solo para su uso; no se publica en Play Store.
+App Android para crear stickers de WhatsApp, hecha por JuiceeWrldd. Proyecto personal de portafolio; no se publica en Play Store.
 Responde siempre en español. Trabaja en esta carpeta.
 
 ## Objetivo de esta etapa
@@ -28,7 +28,7 @@ El código se escribió sin poder compilarlo. Tu trabajo es dejarlo **compilando
 - `media/MediaLoader.kt`: decide el formato por los primeros bytes (`kindOf`: GIF, WebP animado, video o imagen), sin fiarse del tipo MIME ni de la extensión. Fotos (ImageDecoder), GIF (Glide `StandardGifDecoder`), WebP animado (lee VP8X/ANMF y compone cada cuadro con posición, mezcla y borrado) y video (`getFramesAtIndex` por tandas; si falla, `getScaledFrameAtTime`). GIF y WebP pasan por el mismo remuestreo a cuadros parejos.
 - `media/BackgroundRemover.kt`: ML Kit + recorte de bordes transparentes.
 - `net/GifSearch.kt`: Giphy con HttpURLConnection.
-- `ui/`: pantallas de Compose (Inicio, Paquete, Ajustes, Editor, Recortar video, Buscar GIF).
+- `ui/`: pantallas de Compose (Inicio, Paquete, Ajustes, Editor, Recortar video, Buscar GIF). Ajustes termina con «Acerca de» (versión desde `BuildConfig.VERSION_NAME` y enlace al repositorio).
 
 ## Reglas de WhatsApp (no romper)
 - Sticker 512×512 WebP. Fijo ≤ 100 KB; animado ≤ 500 KB, duración total ≤ 10 s, cada cuadro ≥ 8 ms.
@@ -58,7 +58,7 @@ El código se escribió sin poder compilarlo. Tu trabajo es dejarlo **compilando
    - `StickerContentProvider`: consultar `metadata`, `metadata/<id>`, `stickers/<id>` y abrir `stickers_asset/<id>/<archivo>`.
    - `Emojis.split` y lectura/escritura de `PackStore`.
 3. Correr lint y arreglar advertencias relevantes.
-4. Probar la app en un emulador (galería, editor, guardado, paquetes). WhatsApp no se puede probar en el emulador; esa prueba final es en el celular de Madeleine.
+4. Probar la app en un emulador (galería, editor, guardado, paquetes). WhatsApp no se puede probar en el emulador; esa prueba final es en un celular real.
 5. Mejoras opcionales, **solo si ella las aprueba**: deshacer/rehacer en el editor, recortar a mano el fondo, más fuentes de texto, ícono de paquete elegible.
 
 ## Puntos a revisar con atención

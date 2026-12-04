@@ -17,7 +17,7 @@
 *.jks
 
 # Capturas para comparar (solo locales)
-capturas/
+/capturas/
 
 # Carpeta vacía que quedó del archivo original
 /Stamp/

@@ -20,6 +20,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -500,6 +501,8 @@ private fun addToWhatsApp(ctx: Context, pack: StickerPack, launch: (Intent) -> U
 
 // ===================== Ajustes =====================
 
+private const val REPO_URL = "https://github.com/JuiceeWrldd/stamp"
+
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
     val ctx = LocalContext.current
@@ -575,6 +578,34 @@ fun SettingsScreen(vm: AppViewModel) {
                 "Al restaurar no se borra nada: los paquetes que ya están en la app se dejan como están.",
                 style = MaterialTheme.typography.bodySmall,
             )
+
+            Spacer(Modifier.height(16.dp))
+            Text("Acerca de", style = MaterialTheme.typography.titleMedium)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Stamp", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "Versión ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text("Hecho por JuiceeWrldd", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(8.dp))
+                    FilledTonalButton(
+                        onClick = {
+                            try {
+                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL)))
+                            } catch (_: ActivityNotFoundException) {
+                                vm.toast("No hay un navegador para abrir el enlace")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Ver en GitHub") }
+                }
+            }
         }
     }
 }

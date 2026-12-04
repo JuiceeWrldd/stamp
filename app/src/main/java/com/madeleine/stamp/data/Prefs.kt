@@ -6,7 +6,7 @@ import android.icu.text.BreakIterator
 object Prefs {
     private fun p(context: Context) = context.getSharedPreferences("stamp", Context.MODE_PRIVATE)
 
-    fun publisher(context: Context): String = p(context).getString("publisher", "Madeleine") ?: "Madeleine"
+    fun publisher(context: Context): String = p(context).getString("publisher", "JuiceeWrldd") ?: "JuiceeWrldd"
     fun giphyKey(context: Context): String = p(context).getString("giphy", "") ?: ""
 
     /** Último paquete y emojis usados al guardar (para el guardado rápido). */
